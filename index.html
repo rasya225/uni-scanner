@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title> Uni-Scanner</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial;margin:0;background:#0f1724;color:#e6eef6;display:flex;align-items:center;justify-content:center;min-height:100vh}
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:18px;border-radius:12px;box-shadow:0 6px 24px rgba(3,7,18,0.6);max-width:920px;width:100%}
+    h1{margin:0 0 8px 0;font-size:20px}
+    p{margin:0 0 14px 0;color:#9fb0c8}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+    button,select,input[type=file]{padding:8px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+    video{width:100%;max-height:480px;border-radius:8px;background:#000;object-fit:cover}
+    .result{margin-top:10px;padding:10px;border-radius:8px;background:rgba(255,255,255,0.02);font-family:monospace}
+    .small{font-size:13px;color:#90a6be}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Barcode & QR Scanner</h1>
+    <p class="small">Gunakan kamera perangkat untuk memindai barcode/QR. Bisa juga upload gambar berisi barcode.</p>
+
+    <div class="controls">
+      <select id="cameraSelect"></select>
+      <button id="startBtn">Mulai</button>
+      <button id="stopBtn" disabled>Berhenti</button>
+      <input type="file" id="fileInput" accept="image/*">
+    </div>
+
+    <video id="video" playsinline></video>
+
+    <div class="result" id="result">Hasil: <span id="resultText">(kosong)</span></div>
+  </div>
+
+  <!-- ZXing library (Browser) - gunakan CDN. Jika butuh versi spesifik, ubah URL ini -->
+  <script src="https://unpkg.com/@zxing/library@0.18.6/umd/index.min.js"></script>
+  <script>
+    // Penjelasan singkat (Bahasa Indonesia):
+    // - Menggunakan @zxing/library untuk mendeteksi berbagai format barcode/QR dari video atau gambar.
+    // - Fitur: daftar kamera, mulai/stop scanning, unggah gambar untuk scanning.
+
+    const codeReader = new ZXing.BrowserMultiFormatReader();
+    const videoElem = document.getElementById('video');
+    const cameraSelect = document.getElementById('cameraSelect');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const resultText = document.getElementById('resultText');
+    const fileInput = document.getElementById('fileInput');
+
+    let currentStreamDeviceId = null;
+    let decoding = false;
+
+    async function listCameras(){
+      try{
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const videoDevices = devices.filter(d => d.kind === 'videoinput');
+        cameraSelect.innerHTML = '';
+        videoDevices.forEach((d, i) => {
+          const option = document.createElement('option');
+          option.value = d.deviceId;
+          option.text = d.label || `Camera ${i+1}`;
+          cameraSelect.appendChild(option);
+        });
+        if(videoDevices.length===0){
+          cameraSelect.innerHTML = '<option value="">(Tidak ada kamera)</option>';
+        }
+      }catch(err){
+        console.error('Gagal mendapatkan daftar kamera:', err);
+      }
+    }
+
+    async function startScanning(){
+      if(decoding) return;
+      decoding = true;
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      resultText.textContent = '(mencari...)';
+      currentStreamDeviceId = cameraSelect.value || undefined;
+
+      try{
+        await codeReader.decodeFromVideoDevice(currentStreamDeviceId, videoElem, (result, err) => {
+          if(result){
+            // Ditemukan barcode/QR
+            resultText.textContent = result.getText();
+            // opsi: play beep
+            try{ new Audio('data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=').play(); }catch(e){}
+            // Jika ingin berhenti setelah menemukan satu hasil, uncomment baris berikut:
+            // stopScanning();
+          }
+          if(err && !(err instanceof ZXing.NotFoundException)){
+            console.error(err);
+          }
+        });
+      }catch(e){
+        console.error('Gagal mulai scanning:', e);
+        resultText.textContent = '(gagal memulai kamera)';
+        decoding = false;
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+      }
+    }
+
+    function stopScanning(){
+      codeReader.reset();
+      decoding = false;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      resultText.textContent = '(dihentikan)';
+      // hentikan stream video agar lampu kamera mati di perangkat mobile
+      if(videoElem.srcObject){
+        const tracks = videoElem.srcObject.getTracks();
+        tracks.forEach(t => t.stop());
+        videoElem.srcObject = null;
+      }
+    }
+
+    // Scan dari file gambar (unggahan)
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if(!file) return;
+      const img = new Image();
+      img.src = URL.createObjectURL(file);
+      img.onload = async () => {
+        try{
+          const result = await codeReader.decodeFromImage(img);
+          resultText.textContent = result.getText();
+        }catch(err){
+          console.error(err);
+          resultText.textContent = '(tidak ditemukan pada gambar)';
+        }finally{
+          URL.revokeObjectURL(img.src);
+        }
+      };
+    });
+
+    startBtn.addEventListener('click', startScanning);
+    stopBtn.addEventListener('click', stopScanning);
+
+    // Inisialisasi daftar kamera saat halaman siap
+    (async ()=>{
+      if(!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices){
+        resultText.textContent = '(browser tidak mendukung akses kamera)';
+        startBtn.disabled = true;
+        return;
+      }
+      await listCameras();
+
+      // Jika tidak ada label karena belum ijinkan akses kamera, minta akses singkat untuk mendapatkan label
+      if(Array.from(cameraSelect.options).every(o=>!o.text || o.text.startsWith('Camera'))){
+        try{
+          const stream = await navigator.mediaDevices.getUserMedia({video:true});
+          stream.getTracks().forEach(t=>t.stop());
+          await listCameras();
+        }catch(e){
+          // pengguna mungkin menolak, tetap biarkan mereka upload gambar
+          console.warn('Akses kamera ditolak atau tidak tersedia.');
+        }
+      }
+    })();
+
+    // Bersihkan resources saat unload
+    window.addEventListener('beforeunload', ()=>{ stopScanning(); });
+  </script>
+</body>
+</html>
